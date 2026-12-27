@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex,nofollow">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob: data: https:; connect-src https://api.github.com; form-action 'none'; base-uri 'none'; object-src 'none'">
+  <title>Portfolio Admin | Mohit Lovanshi</title>
+  <link rel="stylesheet" href="assets/css/portfolio-admin.css">
+  <script defer src="assets/js/portfolio-admin.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="index.html"><span class="monogram">ML</span><span>Portfolio <strong>Studio</strong></span></a>
+    <div class="header-actions"><a class="subtle" href="index.html">View portfolio ↗</a><button type="button" id="logout" class="secondary" hidden>Log out</button></div>
+  </header>
+  <main>
+    <section id="login-screen" class="login-shell">
+      <div class="login-card">
+        <span class="eyebrow">OWNER ACCESS</span>
+        <h1>Admin sign in</h1>
+        <p>Manage your portfolio from any device and publish changes directly to GitHub.</p>
+        <form id="login-form" autocomplete="off">
+          <label for="token">GitHub personal access token</label>
+          <input id="token" type="password" autocomplete="off" spellcheck="false" placeholder="Enter your repository token" required>
+          <button type="submit" id="login-btn" class="primary">Sign in securely</button>
+        </form>
+        <p id="login-status" role="status" aria-live="polite"></p>
+        <details><summary>How to create a token</summary><ol><li>Open <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener noreferrer">GitHub token settings</a>.</li><li>Choose the repository <b>portfolio-mohit372</b> only.</li><li>Set repository permission <b>Contents: Read and write</b>, choose an expiry, then generate.</li><li>Paste the token into this sign-in form. Never publish it in the repository.</li></ol></details>
+        <div class="trust-note">Your token stays in memory for this session. No password, token or credentials are saved to the website.</div>
+      </div>
+    </section>
+    <section id="editor-screen" class="editor-layout" hidden>
+      <aside class="sidebar">
+        <div class="account"><div class="avatar">ML</div><div><b id="account-name">MohitLovanshi372</b><small>Repository owner · main</small></div></div>
+        <label for="page-select" class="side-label">PAGE</label>
+        <select id="page-select">
+          <option value="index.html">Homepage</option>
+          <option value="portfolio-details.html">Portfolio details</option>
+          <option value="service-details.html">Service details</option>
+          <option value="starter-page.html">Starter page</option>
+          <option value="privacy.html">Privacy policy</option>
+          <option value="terms.html">Terms</option>
+          <option value="404.html">404 page</option>
+        </select>
+        <div class="side-label">SECTIONS</div>
+        <nav id="sections" aria-label="Content sections"></nav>
+        <div class="sidebar-bottom">Changes are published using an actual Git commit.</div>
+      </aside>
+      <div class="workspace">
+        <div class="workspace-heading"><div><span class="eyebrow">CONTENT MANAGER</span><h1 id="section-title">Homepage</h1><p id="section-description">Edit content, links and media.</p></div>
+          <div class="action-group"><button id="discard" class="secondary" type="button">Discard draft</button><button id="save" class="primary" type="button" disabled>Save &amp; publish</button></div>
+        </div>
+        <div id="editor-status" class="status" role="status" aria-live="polite">Ready. Select a section to start.</div>
+        <label class="search-label" for="field-search">Find a field</label><input id="field-search" type="search" placeholder="Search text, label, image or link…">
+        <div id="fields"></div>
+      </div>
+    </section>
+  </main>
+  <footer><span>Portfolio Studio</span><span>Only authenticated repository changes can be published.</span></footer>
+</body>
+</html>

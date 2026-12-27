@@ -838,6 +838,31 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
       }
     ];
 
+    // The Admin Studio can update only project information; preserve orbit, textures and geometry.
+    const escapeContent = value => String(value ?? '').replace(/[&<>"']/g, c => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    }[c]));
+    const validProjectUrl = value => {
+      try {
+        const url = new URL(value);
+        return ['https:', 'http:'].includes(url.protocol) ? escapeContent(url.href) : '#';
+      } catch { return '#'; }
+    };
+    try {
+      const overrides = JSON.parse(document.getElementById('portfolio-galaxy-content')?.textContent || '[]');
+      if (Array.isArray(overrides)) PLANET_DATA.forEach((planet, i) => {
+        const data = overrides[i];
+        if (!data || typeof data !== 'object') return;
+        for (const key of ['name', 'fullTitle', 'category', 'fact']) {
+          if (typeof data[key] === 'string') planet[key] = escapeContent(data[key]);
+        }
+        for (const key of ['repoUrl', 'demoUrl']) {
+          if (typeof data[key] === 'string') planet[key] = validProjectUrl(data[key]);
+        }
+        if (Array.isArray(data.tech)) planet.tech = data.tech.filter(t => typeof t === 'string').map(escapeContent);
+      });
+    } catch (error) { console.warn('Galaxy content could not be loaded', error); }
+
     planets = PLANET_DATA.map((p, idx) => {
       const orbitR = orbitRadiusFor(p.au);
       const mesh = new THREE.Mesh(
@@ -1230,3 +1255,4 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
   }
 
 })();
+
