@@ -23,6 +23,7 @@
   const refreshBtn = document.getElementById('github-refresh-btn');
   const syncTimeEl = document.getElementById('github-sync-time');
   const liveDotEl = document.getElementById('github-live-dot');
+  const syncText = document.getElementById('github-sync-text');
   const statTotalRepos = document.getElementById('stat-total-repos');
   const statRecentCommits = document.getElementById('stat-recent-commits');
   const statLanguagesCount = document.getElementById('stat-languages-count');
@@ -104,52 +105,124 @@
     reposContainer.innerHTML = skeletonHtml;
   }
 
-  // Fetch data from backend API
+  // Public API requests are made on demand; never ask visitors for a token.
+  const USER = 'MohitLovanshi372';
+  const PROFILE = 'https://github.com/' + USER;
+  const CACHE_KEY = 'mohit-public-github-stats-v2';
+  const TTL = 15 * 60 * 1000;
+  const COLORS = { JavaScript:'#f1e05a', TypeScript:'#3178c6', HTML:'#e34c26', CSS:'#563d7c',
+    'C++':'#f34b7d', C:'#555555', Python:'#3572A5', Java:'#b07219', PHP:'#4F5D95',
+    Shell:'#89e051', Dart:'#00B4AB', Kotlin:'#A97BFF', Go:'#00ADD8', Rust:'#dea584' };
+  function colorFor(name) {
+    return Object.prototype.hasOwnProperty.call(COLORS, name) ? COLORS[name] : '#8b949e';
+  }
+  function readCache() {
+    try {
+      const entry = JSON.parse(localStorage.getItem(CACHE_KEY));
+      return entry?.data?.stats && Number.isFinite(entry.timestamp) ? entry : null;
+    } catch { return null; }
+  }
+  function saveCache(data) {
+    try { localStorage.setItem(CACHE_KEY, JSON.stringify({timestamp:Date.now(), data})); } catch {}
+  }
+  async function getJSON(url, timeout = 8500) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeout);
+    try {
+      const response = await fetch(url, {
+        signal: controller.signal,
+        headers: {Accept:'application/json'},
+        credentials: 'omit'
+      });
+      if (!response.ok) throw new Error('GitHub HTTP ' + response.status);
+      return await response.json();
+    } finally { clearTimeout(timer); }
+  }
+  async function publicStats() {
+    const base = 'https://api.github.com/users/' + USER;
+    const [user, rawRepos, rawEvents] = await Promise.allSettled([
+      getJSON(base), getJSON(base + '/repos?type=owner&per_page=100&sort=pushed'),
+      getJSON(base + '/events/public?per_page=100')
+    ]);
+    if (rawRepos.status !== 'fulfilled' || !Array.isArray(rawRepos.value)) throw new Error('Repositories unavailable');
+    const counts = new Map();
+    const repositories = rawRepos.value.map(r => {
+      if (r.language) counts.set(r.language, (counts.get(r.language) || 0) + 1);
+      return {
+        id:r.id, name:r.name, description:r.description || 'No description provided.',
+        htmlUrl:r.html_url, language:r.language, languageColor:colorFor(r.language),
+        stars:r.stargazers_count, forks:r.forks_count, isFork:r.fork,
+        pushedAt:r.pushed_at, updatedAt:r.updated_at, topics:r.topics || []
+      };
+    });
+    const total = [...counts.values()].reduce((a,b) => a+b, 0);
+    const languages = [...counts.entries()].map(([name, count]) => ({
+      name, count, color:colorFor(name), percentage:Math.round(count / total * 100)
+    })).sort((a,b) => b.count-a.count);
+    const events = rawEvents.status === 'fulfilled' && Array.isArray(rawEvents.value) ? rawEvents.value : null;
+    const pushes = events?.filter(e => e.type === 'PushEvent');
+    const pushCounts = pushes?.map(e => e.payload?.size ?? e.payload?.commits?.length ?? null);
+    const recentCommits = pushCounts && pushCounts.every(Number.isFinite) ? pushCounts.reduce((a,b) => a+b,0) : null;
+    const recentActivities = (events || []).slice(0,6).map(e => {
+      const repo = e.repo?.name || USER;
+      const count = e.payload?.size ?? e.payload?.commits?.length;
+      const title = e.type === 'PushEvent' ? (Number.isFinite(count) ? 'Pushed ' + count + ' commit(s)' : 'Pushed changes') :
+        (e.type || 'Public activity').replace(/Event$/, '').replace(/([a-z])([A-Z])/g,'$1 $2');
+      return {title, repoName:repo, repoUrl:'https://github.com/' + repo,
+        date:e.created_at, icon:e.type === 'PushEvent' ? 'bi-git' : 'bi-github'};
+    });
+    return {
+      stats:{totalRepos:user.status === 'fulfilled' ? (user.value.public_repos ?? repositories.length) : repositories.length,
+        recentCommitsCount:recentCommits, recentEventsCount:events?.length ?? null},
+      repositories, languages, recentActivities, contributions:null,
+      fetchedAt:new Date().toISOString(), publicOnly:true, partial:user.status !== 'fulfilled' || events === null
+    };
+  }
   async function fetchGitHubStats(forceRefresh = false) {
     if (isLoading) return;
+    const cached = readCache();
+    if (cached && !statsData) {
+      statsData = {...cached.data, cached:true};
+      renderAll(statsData);
+    }
+    if (!forceRefresh && cached && Date.now() - cached.timestamp < TTL) return;
     isLoading = true;
-
-    if (refreshBtn) {
-      refreshBtn.classList.add('loading');
-      const icon = refreshBtn.querySelector('i');
-      if (icon) icon.classList.add('spinning');
-    }
-
-    if (!statsData) {
-      renderSkeletons();
-    }
-
+    refreshBtn?.classList.add('loading');
+    refreshBtn?.querySelector('i')?.classList.add('spinning');
+    if (!statsData) renderSkeletons();
     try {
-      const url = forceRefresh ? '/api/github-stats?refresh=true' : '/api/github-stats';
-      const response = await fetch(url);
-      if (!response.ok) {
-        throw new Error(`HTTP error! status: ${response.status}`);
+      let data;
+      // GitHub Pages is static. A Node backend may be opted in using a data attribute.
+      const backend = widgetContainer.dataset.backend === 'true' || ['localhost','127.0.0.1'].includes(location.hostname);
+      if (backend) {
+        try {
+          data = await getJSON('/api/github-stats' + (forceRefresh ? '?refresh=true' : ''), 3500);
+          if (!data?.stats || !Array.isArray(data.repositories)) data = null;
+        } catch {}
       }
-      const data = await response.json();
+      if (!data) data = await publicStats();
       statsData = data;
+      saveCache(data);
       renderAll(data);
     } catch (err) {
-      console.error('Failed to load GitHub stats:', err);
-      if (!statsData && reposContainer) {
-        reposContainer.innerHTML = `
-          <div class="github-error-message">
-            <i class="bi bi-exclamation-circle"></i>
-            <p>Unable to load live GitHub repository data. Please try again.</p>
-            <button type="button" class="btn btn-sm btn-accent" id="github-retry-btn">Retry</button>
-          </div>
-        `;
-        const retryBtn = document.getElementById('github-retry-btn');
-        if (retryBtn) {
-          retryBtn.addEventListener('click', () => fetchGitHubStats(true));
+      console.warn('GitHub stats unavailable:', err);
+      if (syncText) syncText.textContent = statsData ? "Cached" : "Offline";
+      if (statsData) {
+        if (syncTimeEl) syncTimeEl.textContent = 'Cached data · GitHub temporarily unavailable';
+      } else {
+        [statTotalRepos,statRecentCommits,statLanguagesCount,statPublicEvents].forEach(el => {if(el) el.textContent='—';});
+        renderContributionHeatmap(null);
+        if (activityFeed) activityFeed.textContent = 'Public activity temporarily unavailable.';
+        if (reposContainer) {
+          reposContainer.innerHTML = '<div class="github-error-message"><p>GitHub temporarily unavailable. <a href="' + PROFILE + '" target="_blank" rel="noopener">View profile</a>.</p><button type="button" class="btn btn-sm btn-accent" id="github-retry-btn">Retry</button></div>';
+          document.getElementById('github-retry-btn')?.addEventListener('click', () => fetchGitHubStats(true));
         }
+        if (syncTimeEl) syncTimeEl.textContent = 'Temporarily unavailable';
       }
     } finally {
       isLoading = false;
-      if (refreshBtn) {
-        refreshBtn.classList.remove('loading');
-        const icon = refreshBtn.querySelector('i');
-        if (icon) icon.classList.remove('spinning');
-      }
+      refreshBtn?.classList.remove('loading');
+      refreshBtn?.querySelector('i')?.classList.remove('spinning');
     }
   }
 
@@ -158,18 +231,19 @@
     if (!data) return;
 
     // Update Status Bar
+    if (syncText) syncText.textContent = data.cached ? "Cached" : "Synced";
     if (syncTimeEl) {
-      syncTimeEl.textContent = `Updated ${formatRelativeTime(data.fetchedAt)}`;
+      syncTimeEl.textContent = `${data.cached ? "Cached" : "Updated"} ${formatRelativeTime(data.fetchedAt)}${data.partial ? " · partial data" : ""}`;
     }
     if (liveDotEl) {
       liveDotEl.title = data.cached ? 'Data served via fast cache' : 'Live data directly from GitHub API';
     }
 
     // Update Metrics
-    if (statTotalRepos) statTotalRepos.textContent = data.stats?.totalRepos || 0;
-    if (statRecentCommits) statRecentCommits.textContent = data.stats?.recentCommitsCount || 0;
+    if (statTotalRepos) statTotalRepos.textContent = data.stats?.totalRepos ?? "—";
+    if (statRecentCommits) statRecentCommits.textContent = data.stats?.recentCommitsCount ?? "—";
     if (statLanguagesCount) statLanguagesCount.textContent = data.languages?.length || 0;
-    if (statPublicEvents) statPublicEvents.textContent = data.stats?.recentEventsCount || 0;
+    if (statPublicEvents) statPublicEvents.textContent = data.stats?.recentEventsCount ?? "—";
 
     // Render Languages
     renderLanguages(data.languages || []);
@@ -266,8 +340,15 @@
 
   // Render GitHub Contribution Calendar Heatmap
   function renderContributionHeatmap(contributions) {
-    if (!heatmapPanel || !contributions) return;
+    if (!heatmapPanel) return;
+    if (!contributions) {
+      [heatmapTotalCount, heatmapCurrentStreak, heatmapLongestStreak, heatmapActiveDays, heatmapMaxDay].forEach(el => {if(el) el.textContent = '—';});
+      heatmapPanel.querySelectorAll('.heatmap-controls button').forEach(btn => btn.disabled = true);
+      if (heatmapGraph) heatmapGraph.innerHTML = '<div class="github-error-message"><p>Annual contribution history is available on <a href="' + PROFILE + '" target="_blank" rel="noopener">GitHub profile</a>. The public API does not supply the full annual calendar.</p></div>';
+      return;
+    }
 
+    heatmapPanel.querySelectorAll('.heatmap-controls button').forEach(btn => btn.disabled = false);
     // Apply active palette attribute
     heatmapPanel.setAttribute('data-palette', activeHeatmapPalette);
 
@@ -733,5 +814,16 @@
 
   // Initialize
   initEventListeners();
-  fetchGitHubStats();
+  if ('IntersectionObserver' in window) {
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) {
+        observer.disconnect();
+        fetchGitHubStats();
+      }
+    }, {rootMargin: '300px'});
+    observer.observe(widgetContainer);
+  } else {
+    setTimeout(fetchGitHubStats, 500);
+  }
 })();
+

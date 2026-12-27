@@ -15,7 +15,7 @@
   const loginScreen = $('login-screen'), editorScreen = $('editor-screen'), fields = $('fields');
   const pageSelect = $('page-select'), search = $('field-search');
   const sectionDefs = [
-    ['home','Homepage','Hero headline, rotating roles and main photo.'],
+    ['home','Homepage','Hero headline, rotating roles, background video and poster.'],
     ['about','About & skills','Profile picture, introduction, contact details and technical skills.'],
     ['resume','Resume & education','Internships, education, dates, descriptions and experience.'],
     ['projects','Projects','Edit or add projects, screenshots, descriptions, links and technology stacks.'],
@@ -38,7 +38,11 @@
   }
   async function request(path, method='GET', body) {
     if (!token || !path.startsWith('/') || path.startsWith('//')) throw new Error('Sign in again.');
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 30000);
+    try {
     const res = await fetch(API+path, {
+      signal: controller.signal,
       method, redirect:'error', cache:'no-store', referrerPolicy:'no-referrer',
       headers:{Accept:'application/vnd.github+json',Authorization:'Bearer '+token,'X-GitHub-Api-Version':'2022-11-28',...(body ? {'Content-Type':'application/json'}:{})},
       ...(body ? {body:JSON.stringify(body)}:{})
@@ -49,7 +53,11 @@
       if(res.status===409 || res.status===422) throw new Error('GitHub rejected the update. The branch may have changed or be protected. Reload and try again.');
       throw new Error('GitHub request failed (HTTP '+res.status+'). Try again.');
     }
-    return res.json();
+    return await res.json();
+    } catch (err) {
+      if (err.name === 'AbortError') throw new Error('GitHub request timed out. Check your connection and retry. If publishing, first check the repository for changes.');
+      throw err;
+    } finally { clearTimeout(timeout); }
   }
   const bytesFromBase64 = b64 => Uint8Array.from(atob(b64.replace(/\s/g,'')), c => c.charCodeAt(0));
   function bytesToBase64(bytes) {
@@ -59,7 +67,9 @@
   async function loadPage(path) {
     if(!allowedPages.has(path)) throw new Error('Unsupported page.');
     if(docs.has(path)) return docs.get(path);
+    const session = epoch;
     const file = await request(repoApi+'/contents/'+encodeURIComponent(path)+'?ref='+head);
+    if (session !== epoch) throw new Error('Session changed. Sign in again.');
     if(file.encoding!=='base64') throw new Error('Unable to read this HTML page.');
     const source=new TextDecoder().decode(bytesFromBase64(file.content));
     const doc=new DOMParser().parseFromString(source,'text/html');
@@ -83,12 +93,12 @@
     if(!token) return;
     busy=true; $('login-btn').disabled=true; loginStatus('Checking repository access…');
     try{
-      const user=await request('/user');
+      const [user,,ref] = await Promise.all([request('/user'), request(repoApi), request(repoApi+'/git/ref/heads/'+BRANCH)]);
       if(user.login.toLowerCase()!==OWNER.toLowerCase()) throw new Error('This dashboard is restricted to the portfolio owner.');
-      await request(repoApi);
-      await getHead();
+      head=ref.object.sha;
       page='index.html'; section='home'; pageSelect.value=page;
-      await loadPage(page);
+      const [commit] = await Promise.all([request(repoApi+'/git/commits/'+head),loadPage(page)]);
+      baseTree=commit.tree.sha;
       $('account-name').textContent=user.login;
       loginScreen.hidden=true; editorScreen.hidden=false; $('logout').hidden=false;
       loginStatus(''); status('Signed in. Changes remain private drafts until you publish.');
@@ -166,26 +176,40 @@
     if(bytes[0]===255&&bytes[1]===216&&bytes[2]===255)return 'jpg';
     if(String.fromCharCode(...bytes.slice(0,4))==='RIFF'&&String.fromCharCode(...bytes.slice(8,12))==='WEBP')return 'webp';
     if(String.fromCharCode(...bytes.slice(0,5))==='%PDF-')return 'pdf';
+    if(String.fromCharCode(...bytes.slice(4,8))==='ftyp')return 'mp4';
     return '';
   }
-  function mediaField(label,initial,setter,parent=fields,isPdf=false){
+  function mediaField(label,initial,setter,parent=fields,isPdf=false,isVideo=false){
     let current=initial||'';
-    const {card,inp}=makeField(label,current,v=>{current=safeURL(v,isPdf?'link':'image');setter(current);if(preview)preview.src=imagePreview(current);},{parent,hint:isPdf?'Enter an existing PDF path, or upload a new PDF.':'Enter an existing image path or upload a new PNG, JPG or WebP (up to 5 MB).'});
-    const preview=isPdf?null:el('img');if(preview){preview.alt='Current image preview';preview.src=imagePreview(current);preview.loading='lazy';card.append(preview);}
-    const upload=el('input');upload.type='file';upload.accept=isPdf?'application/pdf,.pdf':'image/png,image/jpeg,image/webp';upload.setAttribute('aria-label','Upload '+label);
+    const {card,inp}=makeField(label,current,v=>{current=safeURL(v,isPdf?'link':'image');setter(current);if(preview)preview.src=imagePreview(current);},{parent,hint:isPdf?'Enter an existing PDF path, or upload a new PDF.':isVideo?'Enter an MP4 path or upload a compressed MP4 (up to 10 MB).':'Enter an existing image path or upload a new PNG, JPG or WebP (up to 5 MB).'});
+    const preview=isPdf?null:el(isVideo?'video':'img');if(preview){if(isVideo){preview.controls=true;preview.muted=true;preview.playsInline=true;preview.preload='metadata';preview.setAttribute('aria-label','Current video preview');}else{preview.alt='Current image preview';preview.loading='lazy';}preview.src=imagePreview(current);card.append(preview);}
+    const upload=el('input');upload.type='file';upload.accept=isPdf?'application/pdf,.pdf':isVideo?'video/mp4,.mp4':'image/png,image/jpeg,image/webp';upload.setAttribute('aria-label','Upload '+label);
     upload.addEventListener('change',async()=>{
       const file=upload.files?.[0];if(!file||busy)return;
       const capturedPage=page,capturedEpoch=epoch;
       busy=true;updateButtons();upload.disabled=true;
       try{
-        if(file.size>(isPdf?10:5)*1024*1024)throw new Error('File is too large. Choose a smaller file.');
-        const bytes=new Uint8Array(await file.arrayBuffer()),ext=fileKind(bytes);
-        if(isPdf?ext!=='pdf':!['png','jpg','webp'].includes(ext))throw new Error('Please choose a valid '+(isPdf?'PDF':'PNG, JPG or WebP')+' file.');
-        if(!isPdf){const bmp=await createImageBitmap(file);bmp.close();}
+        if(file.size>((isPdf||isVideo)?10:5)*1024*1024)throw new Error('File is too large. Choose a smaller file.');
+        let bytes=new Uint8Array(await file.arrayBuffer()),ext=fileKind(bytes);
+        if(isPdf?ext!=='pdf':isVideo?ext!=='mp4':!['png','jpg','webp'].includes(ext))throw new Error('Please choose a valid '+(isPdf?'PDF':isVideo?'MP4':'PNG, JPG or WebP')+' file.');
+        if(!isPdf&&!isVideo){
+          const bmp=await createImageBitmap(file);
+          try {
+            if (file.size>300*1024 || Math.max(bmp.width,bmp.height)>1600) {
+              const scale=Math.min(1,1600/Math.max(bmp.width,bmp.height));
+              const canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.round(bmp.width*scale));canvas.height=Math.max(1,Math.round(bmp.height*scale));
+              canvas.getContext('2d').drawImage(bmp,0,0,canvas.width,canvas.height);
+              const compressed=await new Promise(resolve=>canvas.toBlob(resolve,'image/webp',0.82));
+              if(compressed?.type==='image/webp' && (compressed.size<bytes.length || scale<1)){
+                bytes=new Uint8Array(await compressed.arrayBuffer());ext='webp';
+              }
+            }
+          } finally{bmp.close();}
+        }
         if(capturedEpoch!==epoch||capturedPage!==page)return;
         const stem=file.name.replace(/\.[^.]+$/,'').replace(/[^a-z0-9_-]/gi,'-').slice(0,45)||'media';
         const path='assets/uploads/'+Date.now()+'-'+crypto.randomUUID().slice(0,8)+'-'+stem+'.'+ext;
-        const previewURL=URL.createObjectURL(file);
+        const previewURL=URL.createObjectURL(new Blob([bytes],{type:ext==='webp'?'image/webp':file.type}));
         uploads.set(path,{bytes,preview:previewURL});
         current=path;setter(path);inp.value=path;inp.setCustomValidity('');
         if(preview)preview.src=previewURL;
@@ -336,7 +360,13 @@
     $('section-title').textContent=def?def[1]:'Page content';
     $('section-description').textContent=def?def[2]:'Text, images, links and browser metadata. Public code is never executed inside the admin.';
     if(section==='home'){
-      generic(doc.querySelector('#hero'));const typed=doc.querySelector('[data-typed-items]');
+      const hero=doc.querySelector('#hero'),background=hero?.querySelector('#hero-background-video');
+      if(background){
+        sectionHeader('Homepage background');
+        mediaField('Background video',background.getAttribute('src'),v=>background.setAttribute('src',v),fields,false,true);
+        mediaField('Video poster (loading preview)',background.getAttribute('poster'),v=>{const previous=background.getAttribute('poster');background.setAttribute('poster',v);doc.querySelectorAll('link[rel=preload][as=image]').forEach(link=>{if(link.getAttribute('href')===previous)link.setAttribute('href',v);});});
+      }
+      generic(hero);const typed=doc.querySelector('[data-typed-items]');
       if(typed)makeField('Rotating job titles (comma-separated)',typed.getAttribute('data-typed-items'),v=>typed.setAttribute('data-typed-items',v),{long:true});
     }else if(section==='about')generic(doc.querySelector('#about'));
     else if(section==='resume')generic(doc.querySelector('#resume'));
@@ -391,3 +421,4 @@
     finally{busy=false;updateButtons();}
   });
 })();
+

@@ -14,7 +14,7 @@
   }
 
   document.addEventListener('scroll', toggleScrolled);
-  window.addEventListener('load', toggleScrolled);
+  toggleScrolled();
 
   /**
    * Mobile nav toggle
@@ -59,9 +59,7 @@
    */
   const preloader = document.querySelector('#preloader');
   if (preloader) {
-    window.addEventListener('load', () => {
-      preloader.remove();
-    });
+    preloader.remove();
   }
 
   /**
@@ -84,13 +82,14 @@
     });
   }
 
-  window.addEventListener('load', toggleScrollTop);
+  toggleScrollTop();
   document.addEventListener('scroll', toggleScrollTop);
 
   /**
    * Animation on scroll function and init
    */
   function aosInit() {
+    if (!window.AOS) return;
     AOS.init({
       duration: 600,
       easing: 'ease-in-out',
@@ -98,15 +97,16 @@
       mirror: false
     });
   }
-  window.addEventListener('load', aosInit);
+  aosInit();
 
   /**
    * Init typed.js
    */
   const selectTyped = document.querySelector('.typed');
-  if (selectTyped) {
+  if (selectTyped && window.Typed) {
     let typed_strings = selectTyped.getAttribute('data-typed-items');
     typed_strings = typed_strings.split(',');
+    selectTyped.textContent = '';
     new Typed('.typed', {
       strings: typed_strings,
       loop: true,
@@ -150,17 +150,27 @@
 
     let initIsotope;
     const container = isotopeItem.querySelector('.isotope-container');
-    imagesLoaded(container, function() {
+    if (!container || !window.Isotope) return;
+    // Native lazy images should not be eagerly fetched via imagesLoaded().
+    const setup = () => {
       initIsotope = new Isotope(container, {
-        itemSelector: '.isotope-item',
-        layoutMode: layout,
-        filter: filter,
-        sortBy: sort
+        itemSelector: '.isotope-item', layoutMode: layout, filter: filter, sortBy: sort
       });
       container._isotopeInstance = initIsotope;
       isotopeItem._isotopeInstance = initIsotope;
+      container.querySelectorAll('img').forEach(img => {
+        if (!img.complete) img.addEventListener('load', () => initIsotope.layout(), {once:true});
+      });
       window.dispatchEvent(new CustomEvent('isotope:ready', { detail: { isotope: initIsotope, container: container } }));
-    });
+    };
+    if (document.readyState === 'complete') setup();
+    else {
+      let initialized = false;
+      const run = () => { if (!initialized) { initialized = true; setup(); } };
+      document.addEventListener('DOMContentLoaded', () => setTimeout(run, 0), {once:true});
+      // Covers scripts injected after DOMContentLoaded.
+      window.addEventListener('load', run, {once:true});
+    }
 
     isotopeItem.querySelectorAll('.isotope-filters li').forEach(function(filters) {
       filters.addEventListener('click', function() {
@@ -170,7 +180,7 @@
           initIsotope.arrange({
             filter: this.getAttribute('data-filter')
           });
-        }
+        } else { filter = this.getAttribute('data-filter'); }
         window.dispatchEvent(new CustomEvent('portfolio:categoryFilterChange', { detail: { filter: this.getAttribute('data-filter') } }));
         if (typeof aosInit === 'function') {
           aosInit();
@@ -197,7 +207,7 @@
     });
   }
 
-  window.addEventListener("load", initSwiper);
+  initSwiper();
 
   /**
    * Correct scrolling position upon page load for URLs containing hash links.
@@ -236,7 +246,7 @@
       }
     })
   }
-  window.addEventListener('load', navmenuScrollspy);
+  navmenuScrollspy();
   document.addEventListener('scroll', navmenuScrollspy);
 
 })();

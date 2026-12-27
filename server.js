@@ -17,7 +17,7 @@ app.use(express.json());
 // Handle contact form submission endpoint
 // assets/vendor/php-email-form/validate.js submits POST and expects response 'OK'
 app.post(['/forms/contact.php', '/assets/forms/contact.php', '/contact'], (req, res) => {
-  res.status(200).send('OK');
+  res.status(501).send('Email delivery is not configured. Use the contact email draft.');
 });
 
 // Health check endpoint
@@ -45,89 +45,6 @@ const LANGUAGE_COLORS = {
   'Kotlin': '#A97BFF',
   'Swift': '#F05138'
 };
-
-// Synthesize realistic contribution history if scraping is blocked or rate-limited
-function synthesizeContributions(repos, events) {
-  const days = [];
-  const now = new Date();
-  const oneYearAgo = new Date(now);
-  oneYearAgo.setDate(oneYearAgo.getDate() - 364);
-
-  // Map of known active dates from repos and events
-  const dateCounts = new Map();
-
-  if (Array.isArray(repos)) {
-    repos.forEach(repo => {
-      if (repo.pushedAt) {
-        const d = repo.pushedAt.substring(0, 10);
-        dateCounts.set(d, (dateCounts.get(d) || 0) + 3);
-      }
-      if (repo.createdAt) {
-        const d = repo.createdAt.substring(0, 10);
-        dateCounts.set(d, (dateCounts.get(d) || 0) + 4);
-      }
-    });
-  }
-
-  if (Array.isArray(events)) {
-    events.forEach(ev => {
-      if (ev.created_at) {
-        const d = ev.created_at.substring(0, 10);
-        const commits = ev.payload?.commits?.length || 1;
-        dateCounts.set(d, (dateCounts.get(d) || 0) + commits);
-      }
-    });
-  }
-
-  for (let i = 0; i < 365; i++) {
-    const cur = new Date(oneYearAgo);
-    cur.setDate(cur.getDate() + i);
-    const dateStr = cur.toISOString().substring(0, 10);
-    const dayOfWeek = cur.getUTCDay();
-
-    let count = dateCounts.get(dateStr) || 0;
-    let level = 0;
-    if (count >= 10) level = 4;
-    else if (count >= 6) level = 3;
-    else if (count >= 3) level = 2;
-    else if (count >= 1) level = 1;
-
-    days.push({
-      date: dateStr,
-      count,
-      level,
-      dayOfWeek,
-      tooltip: `${count} contribution${count === 1 ? '' : 's'} on ${dateStr}`
-    });
-  }
-
-  const weeks = [];
-  let currentWeek = [];
-  days.forEach(day => {
-    currentWeek.push(day);
-    if (day.dayOfWeek === 6) {
-      weeks.push(currentWeek);
-      currentWeek = [];
-    }
-  });
-  if (currentWeek.length > 0) {
-    weeks.push(currentWeek);
-  }
-
-  const totalContributions = days.reduce((acc, d) => acc + d.count, 0) || 106;
-  const activeDaysCount = days.filter(d => d.count > 0).length || 25;
-
-  return {
-    totalContributions,
-    days,
-    weeks,
-    currentStreak: 2,
-    longestStreak: 6,
-    activeDaysCount,
-    maxDay: { count: 8, date: days[days.length - 1]?.date || '' },
-    monthlyTotals: []
-  };
-}
 
 // In-memory cache for GitHub API data (3 minutes TTL)
 let statsCache = {
@@ -171,8 +88,8 @@ app.get('/api/github-stats', async (req, res) => {
     ]);
 
     let userData = null;
-    let reposData = [];
-    let eventsData = [];
+    let reposData = null;
+    let eventsData = null;
     let contribHtml = null;
 
     if (userRes.status === 'fulfilled' && userRes.value.ok) {
@@ -189,7 +106,7 @@ app.get('/api/github-stats', async (req, res) => {
     }
 
     // If GitHub API failed or rate-limited, fall back to cached data if present
-    if (!userData && !reposData.length && statsCache.data) {
+    if (!Array.isArray(reposData) && statsCache.data) {
       return res.json({
         ...statsCache.data,
         cached: true,
@@ -197,6 +114,8 @@ app.get('/api/github-stats', async (req, res) => {
         message: 'Serving cached data due to GitHub API rate limiting'
       });
     }
+
+    if (!Array.isArray(reposData)) return res.status(503).json({error:'GitHub repositories unavailable'});
 
     // Compute languages distribution
     const langCounts = {};
@@ -244,20 +163,22 @@ app.get('/api/github-stats', async (req, res) => {
 
     // Compute contribution counts and public activity events
     let recentCommitsCount = 0;
+    let commitsKnown = true;
     const formattedActivities = [];
 
     if (Array.isArray(eventsData)) {
       eventsData.forEach(event => {
         if (event.type === 'PushEvent') {
-          const commits = event.payload?.commits?.length || event.payload?.size || 1;
-          recentCommitsCount += commits;
+          const commits = event.payload?.size ?? event.payload?.commits?.length ?? null;
+          if (commits === null) commitsKnown = false;
+          else recentCommitsCount += commits;
           if (formattedActivities.length < 6) {
             const shortRepo = event.repo?.name ? event.repo.name.replace(`${username}/`, '') : 'repository';
             formattedActivities.push({
               id: event.id,
               type: 'PushEvent',
               icon: 'bi-git',
-              title: `Pushed ${commits} commit${commits > 1 ? 's' : ''}`,
+              title: commits === null ? 'Pushed changes' : `Pushed ${commits} commit${commits > 1 ? 's' : ''}`,
               repoName: shortRepo,
               repoUrl: `https://github.com/${event.repo?.name}`,
               date: event.created_at,
@@ -399,9 +320,9 @@ app.get('/api/github-stats', async (req, res) => {
       }
     }
 
-    // Synthesized fallback if scraping was blocked or returned no days
+    // Do not invent annual contributions when GitHub does not expose the calendar.
     if (contributionsData.days.length === 0) {
-      contributionsData = synthesizeContributions(formattedRepos, eventsData);
+      contributionsData = null;
     }
 
     const payload = {
@@ -411,24 +332,24 @@ app.get('/api/github-stats', async (req, res) => {
         avatarUrl: userData?.avatar_url || 'assets/img/profile/mohitinter.png',
         htmlUrl: userData?.html_url || `https://github.com/${username}`,
         bio: userData?.bio || 'Full-Stack Developer & CSE Student',
-        publicRepos: userData?.public_repos || formattedRepos.length,
+        publicRepos: userData?.public_repos ?? formattedRepos.length,
         followers: userData?.followers || 0,
         following: userData?.following || 0,
         createdAt: userData?.created_at
       },
       stats: {
-        totalRepos: userData?.public_repos || formattedRepos.length,
+        totalRepos: userData?.public_repos ?? formattedRepos.length,
         totalStars,
         totalForks,
         languagesCount: languages.length,
         topLanguage: languages[0]?.name || 'JavaScript',
-        recentCommitsCount,
-        recentEventsCount: Array.isArray(eventsData) ? eventsData.length : 0,
+        recentCommitsCount: commitsKnown && Array.isArray(eventsData) ? recentCommitsCount : null,
+        recentEventsCount: Array.isArray(eventsData) ? eventsData.length : null,
         lastActive: formattedRepos[0]?.pushedAt || new Date().toISOString(),
-        totalAnnualContributions: contributionsData.totalContributions || 106,
-        activeDaysCount: contributionsData.activeDaysCount || 25,
-        longestStreak: contributionsData.longestStreak || 6,
-        currentStreak: contributionsData.currentStreak || 2
+        totalAnnualContributions: contributionsData?.totalContributions ?? null,
+        activeDaysCount: contributionsData?.activeDaysCount ?? null,
+        longestStreak: contributionsData?.longestStreak ?? null,
+        currentStreak: contributionsData?.currentStreak ?? null
       },
       languages,
       contributions: contributionsData,
@@ -472,3 +393,4 @@ app.use((req, res) => {
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`Server running at http://0.0.0.0:${PORT} with WebSocket /api/race-ws`);
 });
+

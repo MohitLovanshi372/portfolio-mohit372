@@ -1,0 +1,70 @@
+/* Full-bleed video hero. Scoped to the homepage, not the About profile. */
+#hero.hero-video {
+  isolation: isolate;
+  min-height: 100vh;
+  min-height: 100svh;
+  background: #0b131e;
+  color: #fff;
+}
+#hero .hero-background-video {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center;
+  z-index: 0;
+  pointer-events: none;
+}
+#hero.hero-video::before {
+  background: linear-gradient(115deg, rgba(7, 14, 25, .55), rgba(7, 14, 25, .31) 50%, rgba(7, 14, 25, .52));
+  z-index: 1;
+  pointer-events: none;
+}
+#hero.hero-video::after { z-index: 0; }
+#hero.hero-video .container {
+  z-index: 3;
+  position: relative;
+  background: rgba(9, 20, 36, .24);
+  border-color: rgba(255, 255, 255, .20);
+  border-radius: 28px;
+}
+#hero.hero-video h2,
+#hero.hero-video p,
+#hero.hero-video .social-links a {
+  color: #fff;
+  text-shadow: 0 2px 18px rgba(0, 0, 0, .8);
+}
+#hero.hero-video p .typed,
+#hero.hero-video p .typed-cursor { color: #a6f7ff; }
+#hero.hero-video .social-links a:hover { color: #a6f7ff; }
+#hero .hero-video-toggle {
+  position: absolute;
+  z-index: 4;
+  right: max(20px, env(safe-area-inset-right));
+  bottom: max(20px, env(safe-area-inset-bottom));
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid rgba(255,255,255,.5);
+  border-radius: 999px;
+  padding: 8px 13px;
+  color: #fff;
+  background: rgba(7,14,25,.70);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+#hero .hero-video-toggle:focus-visible { outline: 2px solid #a6f7ff; outline-offset: 3px; }
+@media (max-width: 575px) {
+  #hero.hero-video .container { margin-inline: 14px; padding: 30px 16px; }
+  #hero .hero-video-toggle { right: 14px; bottom: 14px; }
+}
+#hero .hero-video-toggle[hidden] { display: none; }
+.galaxy-load-status {
+  position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%);
+  z-index: 99999; background: #111d2d; color: #fff;
+  padding: 12px 18px; border-radius: 12px; box-shadow: 0 6px 25px #0005;
+  max-width: calc(100% - 32px); text-align: center;
+}

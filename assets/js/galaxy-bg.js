@@ -31,6 +31,7 @@
       this.isRunning = false;
       this.lastMeteorTime = Date.now();
       this.isDarkTheme = true;
+      this.motion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
       this.init();
     }
@@ -63,14 +64,14 @@
       this.createStars(window.innerWidth < 768 ? 220 : 450);
       this.createNebulae();
 
+      this.motion.addEventListener?.('change', () => this.checkThemeState());
       this.bindEvents();
       this.checkThemeState();
-      this.start();
     }
 
     resize() {
       if (!this.canvas) return;
-      this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+      this.dpr = Math.min(window.devicePixelRatio || 1, 1.5);
       this.width = window.innerWidth;
       this.height = window.innerHeight;
 
@@ -187,6 +188,7 @@
     bindEvents() {
       window.addEventListener('resize', () => {
         this.resize();
+        if (this.isDarkTheme && this.motion.matches) this.render();
       }, { passive: true });
 
       window.addEventListener('mousemove', (e) => {
@@ -213,7 +215,7 @@
         if (document.hidden) {
           this.stop();
         } else {
-          this.start();
+          this.checkThemeState();
         }
       });
     }
@@ -230,10 +232,11 @@
       if (this.canvas) {
         if (this.isDarkTheme) {
           this.canvas.style.display = 'block';
-          void this.canvas.offsetWidth; // Force reflow so CSS opacity transition 0 -> 1 animates smoothly
           this.canvas.style.opacity = '1';
-          this.start();
+          if (this.motion.matches) { this.stop(); this.render(); }
+          else this.start();
         } else {
+          this.stop();
           // In day mode, smoothly fade out galaxy background
           this.canvas.style.opacity = '0';
           setTimeout(() => {
@@ -246,11 +249,12 @@
     }
 
     start() {
-      if (this.isRunning) return;
+      if (this.isRunning || !this.isDarkTheme || document.hidden || this.motion.matches) return;
       this.isRunning = true;
-      const loop = () => {
+      let lastFrame = 0;
+      const loop = (now) => {
         if (!this.isRunning) return;
-        this.render();
+        if (now - lastFrame >= 32) { this.render(); lastFrame = now; }
         this.animId = requestAnimationFrame(loop);
       };
       this.animId = requestAnimationFrame(loop);
@@ -400,12 +404,18 @@
     }
   }
 
-  // Auto-initialize when DOM ready
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', () => {
+  // Allocate the background canvas only when the dark theme is used.
+  function ensureBackground() {
+    const dark = ['dark', 'galaxy'].includes(document.documentElement.getAttribute('data-theme'));
+    if (dark && !window.galaxyPortfolioBg) {
       window.galaxyPortfolioBg = new GalaxyPortfolioBackground();
-    });
-  } else {
-    window.galaxyPortfolioBg = new GalaxyPortfolioBackground();
+    }
   }
+  const initial = () => {
+    if ('requestIdleCallback' in window) requestIdleCallback(ensureBackground, {timeout: 800});
+    else setTimeout(ensureBackground, 200);
+  };
+  window.addEventListener('portfolio:themeChange', initial);
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initial);
+  else initial();
 })();
