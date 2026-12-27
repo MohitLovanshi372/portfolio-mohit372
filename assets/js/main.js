@@ -136,9 +136,9 @@
   /**
    * Initiate glightbox
    */
-  const glightbox = GLightbox({
-    selector: '.glightbox'
-  });
+  if (typeof window.GLightbox === 'function' && document.querySelector('.glightbox')) {
+    window.GLightbox({ selector: '.glightbox' });
+  }
 
   /**
    * Init isotope layout and filters
@@ -194,6 +194,7 @@
    * Init swiper sliders
    */
   function initSwiper() {
+    if (typeof window.Swiper !== 'function') return;
     document.querySelectorAll(".init-swiper").forEach(function(swiperElement) {
       let config = JSON.parse(
         swiperElement.querySelector(".swiper-config").innerHTML.trim()
